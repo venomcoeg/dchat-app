@@ -1,0 +1,25 @@
+# Flutter
+.dart_tool/
+build/
+*.iml
+.idea/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+
+# Firebase
+GoogleService-Info.plist
+
+# Env (rahasia - jangan di-commit)
+.env
+
+# macOS
+.DS_Store
+
+# Android generated
+android/.gradle/
+android/app/google-services.json
+
+# Logo source
+logo_source.png
