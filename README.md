@@ -1,65 +1,84 @@
-# Chat App (Flutter + Firebase)
+# DChat — Flutter + Firebase
 
-Aplikasi chat sederhana: masuk dengan email, lalu kirim dan baca pesan di satu ruang chat bersama.
+Aplikasi chat realtime dengan Flutter dan Firebase (Auth, Firestore, Storage).
+Tema gelap, banyak ruang chat, chat langsung antar pengguna, serta kirim foto dan dokumen.
 
-## Bagian aplikasi
+## Fitur
 
-| Bagian | File | Tugasnya |
-|---|---|---|
-| Titik mulai | `lib/main.dart` | Sambungkan ke Firebase, pilih halaman masuk atau chat |
-| Halaman masuk | `lib/screens/login_screen.dart` | Daftar akun dan masuk |
-| Halaman chat | `lib/screens/chat_screen.dart` | Baca dan kirim pesan |
-| Aturan data | `firebase/firestore.rules` | Jaga supaya hanya pengguna masuk yang boleh menulis |
-| Daftar paket | `pubspec.yaml` | Nama pustaka yang dipakai aplikasi |
+- 🔐 Login/daftar email–password, reset kata sandi, lihat/sembunyikan password
+- 👤 Profil pengguna tersimpan di Firestore (`users/{uid}`), ubah nama, status online
+- 💬 Beberapa ruang chat + chat langsung (DM) antar pengguna
+- 🔎 Pencarian ruang/kontak, buat ruang, gabung ruang lewat ID
+- ⌨️ Indikator "sedang mengetik", tanggal pesan, auto-scroll ke pesan terbaru
+- 🖼️ Kirim foto dari galeri/kamera dan dokumen — disimpan di **Firebase Storage**
+- 📂 Buka lampiran langsung dari aplikasi, pratinjau gambar penuh
+- 🛡️ Aturan Firestore/Storage: hanya anggota ruang yang bisa membaca pesan
 
-## Cara menjalankan
+## Struktur kode
 
-Perlu dua alat di komputer Anda: Flutter dan Firebase CLI.
+| File | Fungsi |
+|---|---|
+| `lib/main.dart` | Inisialisasi Firebase, tema, routing auth |
+| `lib/models/` | `AppUser`, `ChatRoom`, `Message` |
+| `lib/services/` | `user_service`, `chat_service`, `storage_service` |
+| `lib/screens/login_screen.dart` | Masuk, daftar, reset password |
+| `lib/screens/home_screen.dart` | Daftar ruang, kontak, profil |
+| `lib/screens/chat_screen.dart` | Percakapan, lampiran, typing indicator |
+| `firebase/firestore.rules` | Aturan akses Firestore |
+| `firebase/storage.rules` | Aturan akses Firebase Storage |
+| `lib/firebase_options.dart` | Konfigurasi FlutterFire (dari `flutterfire configure`) |
 
-1. Pasang Flutter: <https://docs.flutter.dev/get-started/install>
-2. Pasang Firebase CLI: <https://firebase.google.com/docs/cli>
-3. Pasang FlutterFire CLI:
+## Menjalankan
+
+1. Pasang [Flutter](https://docs.flutter.dev/get-started/install) dan [Firebase CLI](https://firebase.google.com/docs/cli).
+2. Login ke Firebase CLI:
+
+   ```bash
+   firebase login
+   ```
+
+3. Di [Firebase Console](https://console.firebase.google.com/project/dchats-app), aktifkan:
+   - **Authentication → Sign-in method → Email/Password**
+   - **Firestore Database**
+   - **Storage → Get Started** (wajib, untuk upload foto/dokumen)
+4. Hubungkan aplikasi ke Firebase (jalankan di folder ini):
 
    ```bash
    dart pub global activate flutterfire_cli
+   flutterfire configure --project=dchats-app
    ```
 
-4. Buat proyek baru di <https://console.firebase.google.com>, lalu aktifkan:
-   - **Authentication** dengan metode Email/Password.
-   - **Firestore Database** (mode produksi boleh).
-5. Sambungkan aplikasi ke proyek Firebase Anda (jalankan di folder ini):
+5. Pasang aturan keamanan:
 
    ```bash
-   flutterfire configure
+   firebase deploy --only firestore:rules,storage --project dchats-app
    ```
 
-   Perintah ini membuat file `lib/firebase_options.dart`. Tanpa file itu aplikasi belum bisa jalan.
-6. Pasang aturan data ke Firestore (jalankan di folder ini, ganti <id-proyek-anda>):
+   File `firestore.rules` dan `storage.rules` di root sudah disamakan dengan versi di folder `firebase/`.
 
-   ```bash
-   firebase deploy --only firestore:rules --project <id-proyek-anda>
-   ```
-
-   Sebelum menjalankannya, salin file `firebase/firestore.rules` ke akar folder ini dengan nama `firestore.rules`, dan buat file `firebase.json` berisi:
-
-   ```json
-   { "firestore": { "rules": "firestore.rules" } }
-   ```
-
-7. Ambil paket dan jalankan aplikasi:
+6. Jalankan aplikasi:
 
    ```bash
    flutter pub get
    flutter run
    ```
 
-## Cara kerjanya
+> Tidak perlu file `.env`. Upload lampiran memakai Firebase Storage, jadi tidak ada API secret yang disimpan di aplikasi.
 
-1. Pengguna mengetik email dan sandi. Firebase Auth memeriksa akunnya.
-2. Pesan baru disimpan ke Firestore di `rooms/umum/messages`.
-3. Halaman chat mendengar perubahan lewat `snapshots()`. Pesan baru muncul tanpa muat ulang.
-4. Aturan di Firestore menolak tulisan dari orang yang belum masuk.
+## Model data
 
-## Batas aplikasi ini
+```text
+users/{uid}                     uid, name, email, phone, lastSeen, createdAt
+rooms/{roomId}                  name, members[], createdBy, lastMessage, lastTime, typing[]
+rooms/{roomId}/messages/{id}    uid, members[], senderName, text, type, fileUrl, fileName, createdAt
+chat_files/{roomId}/{uid}/...   foto & dokumen di Firebase Storage
+```
 
-Sekarang hanya ada satu ruang chat ("umum") dan login email-sandi. Bisa ditambah: banyak ruang, foto profil, dan notifikasi pesan baru.
+Field `members` juga disalin ke setiap pesan agar aturan Firestore tidak perlu memanggil
+`get()` untuk setiap dokumen saat membaca daftar pesan.
+
+## Batas saat ini
+
+- Belum ada push notification (FCM), panggilan suara/video, atau status story.
+- Tanda centang pesan belum berarti "dibaca" (belum ada read receipt).
+- Status online memakai `lastSeen` (interval 2 menit), bukan presence realtime.

@@ -1,10 +1,12 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    match /chat_files/{roomId}/{fileId}/{fileName} {
+    // Lampiran chat: chat_files/{roomId}/{uploaderUid}/{fileId}/{fileName}
+    match /chat_files/{roomId}/{uid}/{fileId}/{fileName} {
       allow read: if request.auth != null;
       allow write: if request.auth != null
-        && request.resource.size < 20 * 1024 * 1024; // maks 20 MB
+        && uid == request.auth.uid
+        && request.resource.size < 20 * 1024 * 1024;
     }
   }
 }

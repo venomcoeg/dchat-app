@@ -1,9 +1,9 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../main.dart';
+import '../services/user_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -13,52 +13,16 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _name     = TextEditingController();
-  final _phone    = TextEditingController();
-  final _email    = TextEditingController();
+  final _name = TextEditingController();
+  final _phone = TextEditingController();
+  final _email = TextEditingController();
   final _password = TextEditingController();
-  final _formKey  = GlobalKey<FormState>();
+  final _formKey = GlobalKey<FormState>();
+
   bool _isLogin = true;
+  bool _obscure = true;
   bool _loading = false;
   String? _error;
-
-  Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
-    setState(() { _loading = true; _error = null; });
-    try {
-      if (_isLogin) {
-        await FirebaseAuth.instance.signInWithEmailAndPassword(
-          email: _email.text.trim(),
-          password: _password.text.trim(),
-        );
-      } else {
-        final cred = await FirebaseAuth.instance
-            .createUserWithEmailAndPassword(
-          email: _email.text.trim(),
-          password: _password.text.trim(),
-        );
-
-        // Simpan profil ke Firestore
-        await FirebaseFirestore.instance
-            .collection("users")
-            .doc(cred.user!.uid)
-            .set({
-          "uid": cred.user!.uid,
-          "name": _name.text.trim(),
-          "phone": _phone.text.trim(),
-          "email": _email.text.trim(),
-          "createdAt": FieldValue.serverTimestamp(),
-        });
-
-        // Update display name di Firebase Auth
-        await cred.user!.updateDisplayName(_name.text.trim());
-      }
-    } on FirebaseAuthException catch (e) {
-      setState(() => _error = e.message);
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
 
   @override
   void dispose() {
@@ -69,19 +33,148 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
+  void _setError(String? value) {
+    if (!mounted) return;
+    setState(() => _error = value);
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    FocusScope.of(context).unfocus();
+
+    final email = _email.text.trim();
+    final password = _password.text.trim();
+
+    try {
+      if (_isLogin) {
+        await FirebaseAuth.instance.signInWithEmailAndPassword(
+          email: email,
+          password: password,
+        );
+      } else {
+        final cred = await FirebaseAuth.instance
+            .createUserWithEmailAndPassword(email: email, password: password);
+        final uid = cred.user!.uid;
+        final name = _name.text.trim().isEmpty
+            ? email.split('@').first
+            : _name.text.trim();
+
+        await UserService.ensureUser(
+          uid: uid,
+          name: name,
+          email: email,
+          phone: _phone.text.trim(),
+        );
+        await cred.user!.updateDisplayName(name);
+      }
+    } on FirebaseAuthException catch (e) {
+      _setError(_friendlyError(e));
+    } catch (e) {
+      _setError('Gagal melanjutkan: $e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _forgotPassword() async {
+    final controller = TextEditingController(text: _email.text.trim());
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kSurface,
+        title: const Text('Reset kata sandi',
+            style: TextStyle(color: kTextPrimary)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Kami akan mengirim tautan reset ke email Anda.',
+              style: TextStyle(color: kTextSub, fontSize: 13),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: controller,
+              keyboardType: TextInputType.emailAddress,
+              style: const TextStyle(color: kTextPrimary),
+              decoration: const InputDecoration(
+                hintText: 'nama@email.com',
+                prefixIcon: Icon(Icons.email_outlined, color: kAccent),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal', style: TextStyle(color: kTextSub)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Kirim'),
+          ),
+        ],
+      ),
+    );
+
+    if (result != true || !mounted) return;
+    final email = controller.text.trim();
+    if (email.isEmpty) return;
+
+    setState(() => _loading = true);
+    try {
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Tautan reset dikirim. Cek email Anda.')),
+        );
+      }
+    } on FirebaseAuthException catch (e) {
+      _setError(_friendlyError(e));
+    } finally {
+      controller.dispose();
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  String _friendlyError(FirebaseAuthException e) {
+    switch (e.code) {
+      case 'invalid-email':
+        return 'Format email tidak valid.';
+      case 'user-disabled':
+        return 'Akun ini telah dinonaktifkan.';
+      case 'user-not-found':
+        return 'Email belum terdaftar. Silakan daftar dulu.';
+      case 'wrong-password':
+        return 'Kata sandi salah.';
+      case 'email-already-in-use':
+        return 'Email sudah digunakan. Silakan masuk.';
+      case 'weak-password':
+        return 'Kata sandi terlalu lemah (minimal 6 karakter).';
+      case 'too-many-requests':
+        return 'Terlalu banyak percobaan. Coba lagi nanti.';
+      case 'network-request-failed':
+        return 'Tidak ada koneksi internet.';
+      default:
+        return e.message ?? 'Terjadi kesalahan. Silakan coba lagi.';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: kBg,
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 40),
           child: Form(
             key: _formKey,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Logo
                 Row(
                   children: [
                     Container(
@@ -96,7 +189,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                     const SizedBox(width: 12),
                     const Text(
-                      "DChat",
+                      'DChat',
                       style: TextStyle(
                         color: kTextPrimary,
                         fontSize: 26,
@@ -106,9 +199,9 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 48),
+                const SizedBox(height: 44),
                 Text(
-                  _isLogin ? "Selamat datang kembali" : "Buat akun baru",
+                  _isLogin ? 'Selamat datang kembali' : 'Buat akun baru',
                   style: const TextStyle(
                       color: kTextPrimary,
                       fontSize: 22,
@@ -117,84 +210,89 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 6),
                 Text(
                   _isLogin
-                      ? "Masuk untuk melanjutkan"
-                      : "Daftar dan mulai mengobrol",
+                      ? 'Masuk untuk melanjutkan percakapan'
+                      : 'Daftar dan mulai mengobrol',
                   style: const TextStyle(color: kTextSub, fontSize: 14),
                 ),
-                const SizedBox(height: 36),
+                const SizedBox(height: 32),
 
-                // Kolom khusus daftar
                 if (!_isLogin) ...[
-                  // Nama
                   TextFormField(
                     controller: _name,
                     style: const TextStyle(color: kTextPrimary),
                     decoration: const InputDecoration(
-                      labelText: "Nama lengkap",
+                      labelText: 'Nama lengkap',
                       labelStyle: TextStyle(color: kTextSub),
                       prefixIcon: Icon(Icons.person_outline, color: kAccent),
                     ),
                     validator: (v) => v != null && v.trim().length >= 2
                         ? null
-                        : "Nama minimal 2 huruf",
+                        : 'Nama minimal 2 huruf',
                   ),
                   const SizedBox(height: 16),
-
-                  // Nomor HP
                   TextFormField(
                     controller: _phone,
                     keyboardType: TextInputType.phone,
                     style: const TextStyle(color: kTextPrimary),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.digitsOnly,
-                    ],
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     decoration: const InputDecoration(
-                      labelText: "Nomor HP (cth: 08123456789)",
+                      labelText: 'Nomor HP (opsional)',
                       labelStyle: TextStyle(color: kTextSub),
                       prefixIcon: Icon(Icons.phone_outlined, color: kAccent),
                     ),
-                    validator: (v) {
-                      if (v == null || v.isEmpty) return "Nomor HP wajib diisi";
-                      if (v.length < 9) return "Nomor HP tidak valid";
-                      return null;
-                    },
                   ),
                   const SizedBox(height: 16),
                 ],
 
-                // Email
                 TextFormField(
                   controller: _email,
                   keyboardType: TextInputType.emailAddress,
+                  autocorrect: false,
                   style: const TextStyle(color: kTextPrimary),
                   decoration: const InputDecoration(
-                    labelText: "Email",
+                    labelText: 'Email',
                     labelStyle: TextStyle(color: kTextSub),
-                    prefixIcon:
-                        Icon(Icons.email_outlined, color: kAccent),
+                    prefixIcon: Icon(Icons.email_outlined, color: kAccent),
                   ),
-                  validator: (v) => v != null && v.contains("@")
+                  validator: (v) => v != null &&
+                          RegExp(r'^[^@]+@[^@]+\.[^@]+$').hasMatch(v.trim())
                       ? null
-                      : "Email tidak valid",
+                      : 'Email tidak valid',
                 ),
                 const SizedBox(height: 16),
 
-                // Kata sandi
                 TextFormField(
                   controller: _password,
-                  obscureText: true,
+                  obscureText: _obscure,
                   style: const TextStyle(color: kTextPrimary),
-                  decoration: const InputDecoration(
-                    labelText: "Kata sandi",
-                    labelStyle: TextStyle(color: kTextSub),
+                  decoration: InputDecoration(
+                    labelText: 'Kata sandi',
+                    labelStyle: const TextStyle(color: kTextSub),
                     prefixIcon:
-                        Icon(Icons.lock_outline, color: kAccent),
+                        const Icon(Icons.lock_outline, color: kAccent),
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        _obscure ? Icons.visibility_off : Icons.visibility,
+                        color: kTextSub,
+                      ),
+                      onPressed: () =>
+                          setState(() => _obscure = !_obscure),
+                    ),
                   ),
                   validator: (v) => v != null && v.length >= 6
                       ? null
-                      : "Minimal 6 karakter",
+                      : 'Minimal 6 karakter',
                 ),
-                const SizedBox(height: 12),
+
+                if (_isLogin)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: _loading ? null : _forgotPassword,
+                      child: const Text('Lupa kata sandi?',
+                          style: TextStyle(color: kAccentLight, fontSize: 13)),
+                    ),
+                  ),
 
                 if (_error != null)
                   Container(
@@ -234,13 +332,13 @@ class _LoginScreenState extends State<LoginScreen> {
                                 strokeWidth: 2, color: Colors.white),
                           )
                         : Text(
-                            _isLogin ? "Masuk" : "Daftar",
+                            _isLogin ? 'Masuk' : 'Daftar',
                             style: const TextStyle(
                                 fontSize: 16, fontWeight: FontWeight.w600),
                           ),
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 12),
 
                 Center(
                   child: TextButton(
@@ -250,16 +348,15 @@ class _LoginScreenState extends State<LoginScreen> {
                     }),
                     child: RichText(
                       text: TextSpan(
-                        style: const TextStyle(
-                            color: kTextSub, fontSize: 14),
+                        style: const TextStyle(color: kTextSub, fontSize: 14),
                         children: [
                           TextSpan(
                             text: _isLogin
-                                ? "Belum punya akun? "
-                                : "Sudah punya akun? ",
+                                ? 'Belum punya akun? '
+                                : 'Sudah punya akun? ',
                           ),
                           TextSpan(
-                            text: _isLogin ? "Daftar" : "Masuk",
+                            text: _isLogin ? 'Daftar' : 'Masuk',
                             style: const TextStyle(
                                 color: kAccent,
                                 fontWeight: FontWeight.w600),
